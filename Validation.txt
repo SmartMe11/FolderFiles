@@ -1,0 +1,700 @@
+@using Shared.DataTransferObjects.ProductModels.Accounting
+@model GeneralJournalDto
+@{
+    var generalJournalActionType = (string?)ViewData["actionType"] ?? (string?)ViewBag.actionType ?? "Create";
+    var hideGeneralJournalActionButtons = generalJournalActionType == "Update" && (Model.IsValidated ?? false);
+    var isValidated = ViewBag.isValidated;
+}
+
+<style>
+    .general-journal-form-wrapper {
+        position: relative;
+    }
+
+    .general-journal-validated-ribbon-wrap {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 150px;
+        height: 150px;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 10;
+    }
+
+    .general-journal-validated-ribbon {
+        position: absolute;
+        top: 28px;
+        right: -40px;
+        width: 190px;
+        padding: 10px 0;
+        background: linear-gradient(135deg, #198754 0%, #157347 100%);
+        color: #fff;
+        font-size: 15px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        text-align: center;
+        text-transform: uppercase;
+        transform: rotate(45deg);
+        box-shadow: 0 8px 18px rgba(21, 115, 71, 0.28);
+        text-shadow: 0 1px 1px rgba(0, 0, 0, 0.18);
+    }
+
+    .general-journal-validated-ribbon::before,
+    .general-journal-validated-ribbon::after {
+        content: "";
+        position: absolute;
+        bottom: -10px;
+        border-top: 10px solid #0f5132;
+    }
+
+    .general-journal-validated-ribbon::before {
+        left: 0;
+        border-left: 10px solid transparent;
+    }
+
+    .general-journal-validated-ribbon::after {
+        right: 0;
+        border-right: 10px solid transparent;
+    }
+    @if (hideGeneralJournalActionButtons)
+    {
+        <text>
+        #hBplus-BtnSaveClose,
+        #hBplus-BtnSaveNew,
+        #hBplus-BtnValidate {
+            display: none !important;
+        }
+        </text>
+    }
+</style>
+
+<script>
+    const generalJournalActionType = "@generalJournalActionType";
+    const isGeneralJournalCreateMode = generalJournalActionType === "Create";
+    const isGeneralJournalValidated = @Html.Raw(Json.Serialize(Model.IsValidated ?? false));
+    const hideGeneralJournalActionButtons = @Html.Raw(Json.Serialize(hideGeneralJournalActionButtons));
+    const generalJournalValidationTolerance = 0.01;
+    let isClicked = false;
+
+    //#region Submit 
+
+        function beforeSubmit(event) {
+
+            var _isSaveAndNew = event.element[0].attributes[2].nodeValue;
+            var returnAction = (_isSaveAndNew === "new") ? "GeneralJournals/ " : "GeneralJournals";
+
+                //#region Payment Balance Validation
+            var DebitAmount = parseFloat($("#DebitAmount").dxNumberBox("instance").option("value")) || 0;
+            var CreditAmount = parseFloat($("#CreditAmount").dxNumberBox("instance").option("value")) || 0;
+    
+                // Check if total payment equals net amount
+            if (Math.abs(DebitAmount - CreditAmount) > 0.01) { // Using 0.01 to handle floating point precision
+                    // Show error message
+            DevExpress.ui.notify({
+                message: "Credit Amount and Debit Amount should be equal to proceed with submission.",
+                type: "error",
+                displayTime: 2000,
+                position: {
+                    my: "center bottom",
+                    at: "center bottom"
+                }
+            });
+        
+        // Prevent form submission
+        return false;
+}
+
+            var generaljournal = getGeneraljournal(false);
+
+            var actionData = {
+                Key: "GeneralJournalId",
+                returnAction: returnAction,
+                data: generaljournal
+            }
+            let methodType = !isValidated ? "POST" : "PUT";
+            urlLinkWithAuthTokenHeader("Accounting/GeneralJournals" , actionData, methodType, "application/json", actionSuccess, defaultAjaxError());
+        }
+
+        function onValidateGeneralJournal() {
+            if (isGeneralJournalValidated || isClicked) {
+                return false;
+            }
+
+            const validationMessage = getFinalizationValidationMessage();
+            if (validationMessage) {
+                DevExpress.ui.dialog.alert(validationMessage, "Validation Error", true);
+                return false;
+            }
+
+            isClicked = true;
+
+            var generaljournal = getGeneraljournal(true);
+            var actionData = {
+                Key: "GeneralJournalId",
+                returnAction: "GeneralJournals",
+                data: generaljournal
+            };
+
+            let methodType = isGeneralJournalCreateMode ? "POST" : "PUT";
+            urlLinkWithAuthTokenHeader("Accounting/GeneralJournals", actionData, methodType, "application/json", onGeneralJournalValidateSuccess, onGeneralJournalValidateError);
+            return true;
+        }
+
+        function onGeneralJournalValidateSuccess(response) {
+            isClicked = false;
+            actionSuccess(response);
+        }
+
+        function onGeneralJournalValidateError() {
+            isClicked = false;
+            const ajaxErrorHandler = defaultAjaxError();
+            if (typeof ajaxErrorHandler === "function") {
+                ajaxErrorHandler.apply(null, arguments);
+            }
+        }
+
+        function getGeneraljournal(shouldValidate) {
+            var _formData = $("#form").dxForm("instance").option("formData");
+            _formData._GeneralJournalDetailsDto = ui.datagrid.getItems('GeneralJournalDetailDto');
+            _formData.IsValidated = shouldValidate === true || isGeneralJournalValidated;
+            return _formData;
+        }
+
+        function getFinalizationValidationMessage() {
+            const formData = $("#form").dxForm("instance").option("formData") || {};
+            const details = ui.datagrid.getItems('GeneralJournalDetailDto') || [];
+            const errors = [];
+
+            if (!formData.Date) {
+                errors.push("Date is required before validation.");
+            }
+
+            if (!String(formData.Remarks || "").trim()) {
+                errors.push("Purpose is required before validation.");
+            }
+
+            if (!details.length) {
+                errors.push("At least one journal detail is required before validation.");
+            }
+
+            let totalDebit = 0;
+            let totalCredit = 0;
+
+            details.forEach(function (item, index) {
+                const lineNumber = index + 1;
+                const debitAmount = Math.abs(parseFloat(item.DebitAmount) || 0);
+                const creditAmount = Math.abs(parseFloat(item.CreditAmount) || 0);
+
+                totalDebit += debitAmount;
+                totalCredit += creditAmount;
+
+                if (!String(item.GeneralLedgerAccountManualId || item.GeneralLedgerAccount || "").trim()) {
+                    errors.push(`Detail line ${lineNumber}: GL Account is required.`);
+                }
+
+                if (!String(item.DepartmentCode || "").trim()) {
+                    errors.push(`Detail line ${lineNumber}: Department is required.`);
+                }
+
+                if (!String(item.ProfitCenterId || "").trim()) {
+                    errors.push(`Detail line ${lineNumber}: Branch is required.`);
+                }
+
+                if (debitAmount === 0 && creditAmount === 0) {
+                    errors.push(`Detail line ${lineNumber}: enter a debit or credit amount.`);
+                }
+
+                if (debitAmount > 0 && creditAmount > 0) {
+                    errors.push(`Detail line ${lineNumber}: only one of debit or credit can have a value.`);
+                }
+            });
+
+            if (Math.abs(totalDebit - totalCredit) > generalJournalValidationTolerance) {
+                errors.push("Total debit must be equal to total credit before validation.");
+            }
+
+            return errors.join("\n");
+        }
+
+    //#endregion
+
+    //#region Details
+        var cnt = -1
+
+        function OnInitNewRow(e)
+        {
+            e.data.DetailId = cnt--;
+            e.data.CreditAmount = 0;
+            e.data.DebitAmount  = 0;
+        }
+
+        function SummarizeDetails()
+        {
+            var details = ui.datagrid.getItems('GeneralJournalDetailDto');
+            var totalDebit = 0;
+            var totalCredit = 0;
+            details.forEach(function (item) {
+                totalDebit += item.DebitAmount ? item.DebitAmount : 0;
+                totalCredit += item.CreditAmount ? item.CreditAmount : 0;
+            });
+            $("#DebitAmount").dxNumberBox("instance").option("value", totalDebit);
+            $("#CreditAmount").dxNumberBox("instance").option("value", totalCredit);
+        }
+
+    //#endregion
+
+    var currentEditingRowIndex = null;
+    var pendingSelectedItem = null;
+
+    function onEditorPreparing(e) {
+        if (e.parentType === "dataRow" && e.dataField === "GeneralLedgerAccount") {
+            currentEditingRowIndex = e.row.rowIndex;
+            e.editorOptions.onValueChanged = function(args) {
+                e.setValue(args.value);
+                if (pendingSelectedItem) {
+                    let grid = $("#GeneralJournalDetailDto").dxDataGrid("instance");
+                    grid.beginUpdate();
+                    grid.cellValue(currentEditingRowIndex, "GeneralLedgerDescription", pendingSelectedItem.ChartOfAccountDescription);
+                    grid.cellValue(currentEditingRowIndex, "GeneralLedgerAccountManualId", pendingSelectedItem.ManualCode);
+
+                    grid.endUpdate();
+
+                    pendingSelectedItem = null;
+                }
+            };
+        }
+
+        if (e.parentType === "dataRow" && e.dataField === "GeneralLedgerDescription")
+        {
+            currentEditingRowIndex = e.row.rowIndex;
+            e.editorOptions.onValueChanged = function (args)
+            {
+                e.setValue(args.value);
+                if (pendingSelectedItem)
+                {
+                    let grid = $("#GeneralJournalDetailDto").dxDataGrid("instance");
+                    grid.beginUpdate();
+                    grid.cellValue(currentEditingRowIndex, "GeneralLedgerAccount", pendingSelectedItem.ChartOfAccountId);
+                    grid.cellValue(currentEditingRowIndex, "GeneralLedgerAccountManualId", pendingSelectedItem.ManualCode);
+
+                    grid.endUpdate();
+
+                    pendingSelectedItem = null;
+                }
+            };
+        }
+    }
+
+    function onChartChanged(e) {
+            console.log("onChartChanged",e)
+        if (e.selectedItem) {
+            pendingSelectedItem = e.selectedItem;
+        }
+    }
+
+    function bindGeneralJournalValidateClick() {
+        $(document)
+            .off("click.generalJournalValidate", "#hBplus-BtnValidate .dx-button")
+            .on("click.generalJournalValidate", "#hBplus-BtnValidate .dx-button", function (event) {
+                const validateButton = getGeneralJournalDxButtonInstance($("#hBplus-BtnValidate"));
+                if (validateButton && validateButton.option("disabled")) {
+                    return false;
+                }
+
+                event.preventDefault();
+                event.stopPropagation();
+                return onValidateGeneralJournal();
+            });
+    }
+
+    function isGeneralJournalToolbarReady() {
+        const submitContainer = $("#hBplus-SubmitAndCanceAjaxlID");
+        return submitContainer.length
+            && submitContainer.closest(".hBplus-ActionEvnt").length
+            && submitContainer.is(":visible");
+    }
+
+    function getGeneralJournalDxButtonInstance(buttonContainer) {
+        const element = buttonContainer && buttonContainer.length ? buttonContainer.get(0) : null;
+        return element ? DevExpress.ui.dxButton.getInstance(element) : null;
+    }
+
+    function ensureGeneralJournalValidateButton(validateButtonContainer) {
+        const existingInstance = getGeneralJournalDxButtonInstance(validateButtonContainer);
+        if (existingInstance) {
+            existingInstance.option({
+                icon: "check",
+                type: "success",
+                text: "Validate and Post",
+                disabled: hideGeneralJournalActionButtons,
+                onClick: onValidateGeneralJournal
+            });
+        }
+        else {
+            validateButtonContainer.dxButton({
+                icon: "check",
+                type: "success",
+                text: "Validate and Post",
+                disabled: hideGeneralJournalActionButtons,
+                onClick: onValidateGeneralJournal
+            });
+        }
+
+        const renderedButton = validateButtonContainer.find(".dx-button");
+        renderedButton.off("click.generalJournalValidate");
+        renderedButton.on("click.generalJournalValidate", function (event) {
+            const validateButton = getGeneralJournalDxButtonInstance(validateButtonContainer);
+            if (validateButton && validateButton.option("disabled")) {
+                return false;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+            return onValidateGeneralJournal();
+        });
+    }
+
+    function initializeGeneralJournalValidationUi() {
+        const initTimer = setInterval(function () {
+            const form = $("#form").dxForm("instance");
+            const grid = $("#GeneralJournalDetailDto").dxDataGrid("instance");
+            const saveButtonContainer = $("#hBplus-BtnSaveClose");
+            const saveNewButtonContainer = $("#hBplus-BtnSaveNew");
+            const validateButtonContainer = $("#hBplus-BtnValidate");
+            const submitContainer = $("#hBplus-SubmitAndCanceAjaxlID");
+            const saveButton = getGeneralJournalDxButtonInstance(saveButtonContainer);
+            const saveNewButton = getGeneralJournalDxButtonInstance(saveNewButtonContainer);
+
+            if (!form || !grid || !saveButton || !saveNewButton || !validateButtonContainer.length) {
+                return;
+            }
+
+            if (!isGeneralJournalToolbarReady()) {
+                return;
+            }
+
+            submitContainer.append(validateButtonContainer);
+            submitContainer.css("display", "flex");
+            ensureGeneralJournalValidateButton(validateButtonContainer);
+
+            if (hideGeneralJournalActionButtons) {
+                form.option("readOnly", true);
+                saveButton.option("disabled", true);
+                saveNewButton.option("disabled", true);
+                saveButtonContainer.hide();
+                saveNewButtonContainer.hide();
+                validateButtonContainer.hide();
+                grid.option("editing.allowAdding", false);
+                grid.option("editing.allowDeleting", false);
+                grid.option("editing.allowUpdating", false);
+            }
+            else {
+                validateButtonContainer.show();
+                const validateButton = getGeneralJournalDxButtonInstance(validateButtonContainer);
+                if (validateButton) {
+                    validateButton.option("disabled", false);
+                }
+            }
+
+            clearInterval(initTimer);
+        }, 100);
+    }
+
+    //$(function () {
+    //    bindGeneralJournalValidateClick();
+    //    initializeGeneralJournalValidationUi();
+    //});
+
+
+</script>
+
+<div id="hBplus-TitleForm">
+    <h5 class="mb-0 lato-bold">@ViewData["Title"]</h5>
+    <i class="bi bi-x-lg hBplus-Back" style="font-size: 18px; text-shadow: -1px 0px 0px black;"></i>
+</div>
+
+
+@await Html.PartialAsync("~/Views/Components/_SubmitAndCancelPartialView.cshtml")
+<div id="hBplus-BtnValidate" style="display:none;"></div>
+<div class="container-fluid">
+    <div class="wrapper general-journal-form-wrapper">
+        @if (Model.IsValidated ?? false)
+        {
+            <div id="generalJournalValidatedStamp" class="general-journal-validated-ribbon-wrap">
+                <div class="general-journal-validated-ribbon">
+                    VALIDATED & POSTED
+                </div>
+            </div>
+        }
+
+        @using (Html.BeginForm())
+        {
+            using (Html.DevExtreme().ValidationGroup())
+            {
+                @(Html.DevExtreme().Form<GeneralJournalDto>()
+                        .ShowValidationSummary(true)
+                        .LabelMode(FormLabelMode.Outside)
+                        .LabelLocation(FormLabelLocation.Left)
+                        .ColCount(1).ID("form")
+                        .ReadOnly(Model.IsValidated ?? false)
+                        .Items(items => {
+
+                            items.AddSimple()
+                            .Template(@<text>
+                                <div class="TitleFormArea">
+                                    General Information
+                                </div>
+                            </text>);
+
+                            items.AddGroup()
+                            .ColCount(2)
+                            .Items(a =>
+                            {
+                                a.AddGroup()
+                                .ColSpan(2)
+                                .ColCount(3)
+                                .CssClass("pe-4")
+                                .Items(i =>
+                                {
+                                    //Journal Voucher Code
+                                    i.AddSimpleFor(m => m.ManualCode)
+                                    .Label(lb => lb.Text("Journal Voucher Code"))
+                                        .Editor(e => e.TextBox().Disabled(true).Placeholder("Auto Generated"));
+                                });
+
+                            });
+
+                            items.AddGroup()
+                            .ColCount(2)
+                            .Items(a =>
+                            {
+                                a.AddGroup()
+                                .ColSpan(2)
+                                .ColCount(3)
+                                .CssClass("pe-4")
+                                .Items(i =>
+                                {
+
+                                    //Date
+                                    i.AddSimpleFor(m => m.Date)
+                                    .Label(lb => lb.Text("Date"))
+                                    .Editor(e => e
+                                        .DateBox()
+                                    );
+                                });
+
+                            });
+
+                            items.AddGroup()
+                            .ColCount(2)
+                            .Items(a =>
+                            {
+                                a.AddGroup()
+                                .ColSpan(2)
+                                .ColCount(3)
+                                .CssClass("pe-4")
+                                .Items(i =>
+                                {
+                                    //Total Debit
+                                    i.AddSimpleFor(m => m.DebitAmount)
+                                    .Label(lb => lb.Text("Debit"))
+                                    .Editor(e => e
+                                        .NumberBox()
+                                        .Format("₱#,##0.00")
+                                        .ID("DebitAmount")
+                                        .Disabled(true)
+                                    );
+
+                                    //Total Credit
+                                    i.AddSimpleFor(m => m.CreditAmount)
+                                    .Label(lb => lb.Text("Credit"))
+                                    .Editor(e => e
+                                        .NumberBox()
+                                        .Format("₱#,##0.00")
+                                        .ID("CreditAmount")
+                                        .Disabled(true)
+
+                                    );
+                                });
+
+                            });
+
+                            items.AddSimple()
+                            .Template(@<text>
+                            <div class="TitleFormArea">
+                            Authorized Signatories
+                            </div>
+                            </text>);
+
+
+                            items.AddGroup()
+                            .ColCount(2)
+                            .Items(a =>
+                            {
+                                a.AddGroup()
+                                .ColSpan(2)
+                                .ColCount(3)
+                                .CssClass("pe-4")
+                                .Items(i =>
+                                {
+                                    //Prepared By
+                                    i.AddSimpleFor(m => m.Preparedby)
+                                    .Label(lb => lb.Text("Prepared By"))
+                                    .Editor(e => e
+                                        .TextBox()
+                                        .Disabled(true)
+                                    );
+
+                                    //Date Prepared
+                                    i.AddSimpleFor(m => m.CreatedAt)
+                                    .Label(lb => lb.Text("Date Prepared"))
+                                    .Editor(e => e
+                                        .DateBox()
+                                        .Disabled(true)
+                                    );
+                                });
+
+                            });
+
+                            items.AddSimple()
+                            .Template(@<text>
+                            <div class="TitleFormArea">
+                            Other Information
+                            </div>
+                            </text>);
+
+
+                            items.AddGroup()
+                            .ColCount(2)
+                            .Items(a =>
+                            {
+                                a.AddGroup()
+                                .ColSpan(2)
+                                .ColCount(3)
+                                .CssClass("pe-4")
+                                .Items(i =>
+                                {
+
+                                    //Purpose
+                                    i.AddSimpleFor(m => m.Remarks)
+                                    .ColSpan(2)
+                                    .Label(lb => lb.Text("Purpose"))
+                                    .Editor(e => e
+                                        .TextArea()
+                                        .Height(100)
+                                    );
+                                });
+
+                            });
+
+
+                        }).FormData(Model))
+
+                @(Html.DevExtreme().DataGrid<GeneralJournalDetailDto>()
+                    .ID("GeneralJournalDetailDto")
+                    .ShowBorders(true)
+                    .OnInitNewRow("OnInitNewRow")
+                    .ElementAttr(new { @class = "hBplus-FormGridDetail", attr_desc = "Transaction Details" })
+                    .Paging(paging => paging.Enabled(true))
+                    .OnEditorPreparing("onEditorPreparing")
+                    .OnRowInserted("SummarizeDetails")
+                    .OnRowUpdated("SummarizeDetails")
+                    .OnRowInserting("SummarizeDetails")
+                    .OnRowUpdating("SummarizeDetails")
+                    .Editing(editing =>
+                    {
+                        editing.Mode(GridEditMode.Row);
+                        editing.AllowAdding(!(Model.IsValidated ?? false));
+                        editing.AllowDeleting(!(Model.IsValidated ?? false));
+                        editing.AllowUpdating(!(Model.IsValidated ?? false));
+                        editing.UseIcons(true);
+
+                    })
+                    .Columns(columns =>
+                    {
+
+                        columns.AddFor(m => m.DetailId)
+                        .AllowEditing(false)
+                        .Visible(false);
+
+                        //Chart Code
+                        columns.AddFor(m => m.GeneralLedgerAccount).AllowEditing(true).Visible(true)
+                        .Lookup(e =>
+                        {
+                            e.DataSource(s => s.RemoteController()
+                            .LoadUrl("api/LookUp/ChartOfAccountLookUpDto")
+                            .Key("ChartOfAccountId").LoadMode(DataSourceLoadMode.Raw));
+                            e.DisplayExpr("ManualCode");
+                            e.ValueExpr("ChartOfAccountId");
+                        })
+                        .EditorOptions(new { onSelectionChanged = new JS("onChartChanged"),
+                            searchExpr = new[] { "ManualCode", "ChartOfAccountDescription" },// Search both fields
+                            searchMode = "contains",
+                            searchEnabled = true
+                        });
+
+                        columns.AddFor(m => m.GeneralLedgerAccountManualId).AllowEditing(false).Visible(false);
+                        //Chart Description
+                        //columns.AddFor(m => m.GeneralLedgerDescription).AllowEditing(false).Visible(true);
+                        columns.AddFor(m => m.GeneralLedgerDescription).AllowEditing(true).Visible(true)
+                        .Lookup(e =>
+                        {
+                            e.DataSource(s => s.RemoteController()
+                            .LoadUrl("api/LookUp/ChartOfAccountLookUpDto")
+                            .Key("ChartOfAccountId").LoadMode(DataSourceLoadMode.Raw));
+                            e.DisplayExpr("ChartOfAccountDescription");
+                            e.ValueExpr("ChartOfAccountDescription");
+                        })
+                        .EditorOptions(new
+                        {
+                            onSelectionChanged = new JS("onChartChanged"),
+                            searchExpr = new[] { "ManualCode", "ChartOfAccountDescription" },// Search both fields
+                            searchMode = "contains",
+                            searchEnabled = true
+                        });
+
+                        //Debit
+                        columns.AddFor(m => m.DebitAmount).AllowEditing(true).Visible(true).DataType(GridColumnDataType.Number).Format("#,##0.00");
+                        //Credit
+                        columns.AddFor(m => m.CreditAmount).AllowEditing(true).Visible(true).DataType(GridColumnDataType.Number).Format("#,##0.00");
+                        //Remarks
+                        columns.AddFor(m => m.Remarks).AllowEditing(true).Visible(true);
+
+                        //Subsidiary
+                        columns.AddFor(m => m.GLSubsidiaryAccount).AllowEditing(true).Visible(true)
+                        .Lookup(lookup => lookup.DataSource(datasource => datasource.RemoteController()
+                        .LoadUrl("api/LookUp/CheckSubsidiaryDto")
+                        .LoadParams(new { search = "" })
+                        .Key("SubsidiaryId")).DisplayExpr("Description").ValueExpr("SubsidiaryId"));
+
+                        //Department
+                        columns.AddFor(m => m.DepartmentCode).AllowEditing(true).Visible(true)
+                        .Lookup(lookup => lookup.DataSource(datasource => datasource.RemoteController()
+                        .LoadUrl("api/LookUp/DepartmentLookUpDto")
+                        .LoadParams(new { search = "" })
+                        .Key("DepartmentId")).DisplayExpr("DepartmentName").ValueExpr("DepartmentId"));
+
+                        //Branch
+                        columns.AddFor(m => m.ProfitCenterId).AllowEditing(true).Visible(true)
+                        .Lookup(lookup => lookup.DataSource(datasource => datasource.RemoteController()
+                        .LoadUrl("api/LookUp/ProfitCenterLookUpDto")
+                        .LoadParams(new { search = "" })
+                        .Key("ProfitCenterId"))
+                        .DisplayExpr("ProfitCenterDescription")
+                        .ValueExpr("ProfitCenterId"));
+                    })
+                    .KeyExpr("GeneralJournalDetail")
+                    .HoverStateEnabled(true)
+                    .AllowColumnResizing(true)
+                    .ColumnAutoWidth(true)
+                    .DataSource(Model._GeneralJournalDetailsDto, "GeneralJournalDetail")
+                    .FocusedRowEnabled(true)
+
+                    )
+            }
+        }
+
+    </div>
+
+</div>
